@@ -6,13 +6,13 @@
 # main `ollama` service via OLLAMA_HOST.
 #
 # Models pulled:
-#   gemma:2b          — text generation (legal analysis)
+#   gemma3:4b         — text generation (legal analysis, 4.3B Q4_K_M, 128K context, vision)
 #   nomic-embed-text  — embeddings (vector similarity search)
 
 set -e
 
 OLLAMA_HOST="${OLLAMA_HOST:-http://ollama:11434}"
-LLM_MODEL="${OLLAMA_LLM_MODEL:-gemma:2b}"
+LLM_MODEL="${OLLAMA_LLM_MODEL:-gemma3:4b}"
 EMBED_MODEL="${OLLAMA_EMBED_MODEL:-nomic-embed-text}"
 
 echo "═══════════════════════════════════════"

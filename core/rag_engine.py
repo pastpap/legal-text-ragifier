@@ -30,7 +30,7 @@ from langchain_community.vectorstores import Neo4jVector
 from langchain_core.output_parsers import StrOutputParser
 from neo4j import GraphDatabase, Driver
 
-from core.prompts import LEGAL_ANALYSIS_PROMPT, format_context
+from core.prompts import LEGAL_ANALYSIS_PROMPT, enrich_query, format_context
 
 load_dotenv()
 logging.basicConfig(
@@ -45,14 +45,25 @@ NEO4J_URI = os.getenv("NEO4J_URI", "bolt://localhost:7687")
 NEO4J_USERNAME = os.getenv("NEO4J_USERNAME", "neo4j")
 NEO4J_PASSWORD = os.getenv("NEO4J_PASSWORD", "ethicflow2024")
 OLLAMA_BASE_URL = os.getenv("OLLAMA_BASE_URL", "http://localhost:11434")
-OLLAMA_LLM_MODEL = os.getenv("OLLAMA_LLM_MODEL", "gemma:2b")
+OLLAMA_LLM_MODEL = os.getenv("OLLAMA_LLM_MODEL", "gemma3:4b")
 OLLAMA_EMBED_MODEL = os.getenv("OLLAMA_EMBED_MODEL", "nomic-embed-text")
 
 # Number of articles returned by the initial vector search
-VECTOR_TOP_K = 3
+VECTOR_TOP_K = 7
+
+# Maximum articles passed to the LLM in Stage 3
+# gemma4:e4b has 128K context — no need for tight cap, but 10 keeps responses focused
+LLM_CONTEXT_MAX_ARTICLES = 10
 
 
 # ── Graph expansion query ─────────────────────────────────────────────────────
+
+_KEYWORD_SEARCH_QUERY = """
+MATCH (a:Article)
+WHERE any(term IN $terms WHERE toLower(a.text) CONTAINS toLower(term))
+RETURN a.article_number AS article_number, a.celex AS celex
+LIMIT $limit
+"""
 
 _EXPAND_QUERY = """
 MATCH (a:Article {article_number: $article_number, celex: $celex})
@@ -142,6 +153,42 @@ class GraphRAGEngine:
                 "GraphRAGEngine.initialize() must be called before analyze()."
             )
 
+    # ── Stage 1: Query enrichment ─────────────────────────────────────────────
+
+    def _enrich_query(self, task_description: str) -> tuple[str, list[str]]:
+        """
+        Expand the user query with EU AI Act legal terminology using a keyword
+        dictionary. Returns the enriched query string and a list of individual
+        search terms for the Cypher keyword fallback.
+        """
+        enriched, terms = enrich_query(task_description)
+        if enriched != task_description:
+            logger.info("Query enriched. Keyword fallback terms: %s", terms)
+        return enriched, terms
+
+    # ── Stage 1b: Keyword text search fallback ────────────────────────────────
+
+    def _keyword_search(self, terms: list[str], limit: int = 3) -> list[dict]:
+        """
+        Cypher text search: find articles whose text contains any of the given
+        terms. Used as a hybrid fallback alongside vector similarity search to
+        ensure key articles (e.g. Article 5 on prohibited practices) are found
+        even when their embeddings rank poorly due to topic dilution.
+        """
+        if not terms:
+            return []
+        with self._driver.session() as session:
+            result = session.run(
+                _KEYWORD_SEARCH_QUERY,
+                terms=terms,
+                limit=limit,
+            )
+            rows = [{"article_number": r["article_number"], "celex": r["celex"]}
+                    for r in result]
+        logger.info("Keyword search found %d articles: %s",
+                    len(rows), [r["article_number"] for r in rows])
+        return rows
+
     # ── Stage 2: Graph expansion ──────────────────────────────────────────────
 
     def _expand_article(self, article_number: str, celex: str) -> list[dict]:
@@ -201,10 +248,16 @@ class GraphRAGEngine:
         if context:
             query = f"{task_description}\n\nAdditional context: {context}"
 
-        # ── Stage 1: Vector similarity search ─────────────────────────────────
+        # ── Stage 1: Query enrichment + vector similarity search ──────────────
+        logger.info("Stage 1: Enriching query with EU AI Act terminology…")
+        search_query, keyword_terms = self._enrich_query(query)
+
         logger.info("Stage 1: Vector similarity search (top %d)…", VECTOR_TOP_K)
-        docs = self._vector_store.similarity_search(query, k=VECTOR_TOP_K)
+        docs = self._vector_store.similarity_search(search_query, k=VECTOR_TOP_K)
         logger.info("Retrieved %d documents from vector store.", len(docs))
+
+        # ── Stage 1b: Keyword text search (hybrid fallback) ───────────────────
+        keyword_stubs = self._keyword_search(keyword_terms, limit=3)
 
         # ── Stage 2: Graph expansion ──────────────────────────────────────────
         logger.info("Stage 2: Expanding via REFERENCES edges…")
@@ -236,6 +289,20 @@ class GraphRAGEngine:
                     seen.add(key)
                     all_articles.append(art)
 
+        # Merge keyword-search results (prepended so they appear in Stage 3 context)
+        keyword_articles: list[dict] = []
+        for stub in keyword_stubs:
+            key = (stub["article_number"], stub["celex"])
+            if key not in seen:
+                expanded = self._expand_article(stub["article_number"], stub["celex"])
+                for art in expanded:
+                    akey = (art["article_number"], art["celex"])
+                    if akey not in seen:
+                        seen.add(akey)
+                        keyword_articles.append(art)
+        # Keyword hits are prepended: they are direct text matches, likely most relevant
+        all_articles = keyword_articles + all_articles
+
         logger.info(
             "Total articles in context after expansion: %d", len(all_articles)
         )
@@ -253,8 +320,12 @@ class GraphRAGEngine:
             }
 
         # ── Stage 3: LLM synthesis ────────────────────────────────────────────
-        logger.info("Stage 3: Running LLM synthesis with %s…", OLLAMA_LLM_MODEL)
-        context_text = format_context(all_articles)
+        # Cap context to avoid overwhelming gemma:2b; Stage 1 articles (direct
+        # vector matches) are ordered first and are the most relevant.
+        llm_articles = all_articles[:LLM_CONTEXT_MAX_ARTICLES]
+        logger.info("Stage 3: Running LLM synthesis with %s (%d articles)…",
+                    OLLAMA_LLM_MODEL, len(llm_articles))
+        context_text = format_context(llm_articles)
 
         chain = LEGAL_ANALYSIS_PROMPT | self._llm | StrOutputParser()
 
