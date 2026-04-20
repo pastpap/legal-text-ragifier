@@ -41,7 +41,7 @@ Three services:
 - Ports: `11434:11434`
 - Volume: `ollama_data:/root/.ollama` for model persistence
 - Must auto-pull models on startup:
-  - `gemma:2b` (for text generation)
+  - `gemma3:4b` (for text generation, 128K context)
   - `nomic-embed-text` (for embeddings)
 - Use an entrypoint script or init container pattern to pull models
 

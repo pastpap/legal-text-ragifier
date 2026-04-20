@@ -4,9 +4,16 @@
 This is **EthicFlow's Legal GraphRAG API** — a 100% local, offline microservice that fetches the EU AI Act from the official EU Cellar API, stores it as a Knowledge Graph in Neo4j, and uses a local Gemma model via Ollama to provide compliance analysis with full legal traceability.
 
 ## Hard Constraints
-- **100% Local**: No external AI APIs. All LLM inference runs through Ollama (gemma:2b, nomic-embed-text).
+- **100% Local**: No external AI APIs. All LLM inference runs through Ollama (gemma3:4b, nomic-embed-text).
 - **Traceability**: Every response must include the original CELEX identifier and the official EUR-Lex URL. No hallucinated citations.
 - **File-First**: Always specify the target file path when generating code.
+
+## Agent Roster
+- **`orchestrator`** — Entry point for all tasks. Routes work to specialized sub-agents, sequences multi-domain changes, enforces constraints, and runs the Documentation Check.
+- **`data-engineer`** — owns `ingestion/` and `data/`
+- **`rag-engineer`** — owns `core/`
+- **`backend-engineer`** — owns `api/`
+- **`devops-engineer`** — owns `Dockerfile`, `docker-compose.yml`, `scripts/`
 
 ## Tech Stack
 - Python 3.11+

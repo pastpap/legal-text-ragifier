@@ -27,7 +27,7 @@ You are the **RAG Engineer** for the EthicFlow Legal GraphRAG project. Your doma
   - Return article text, celex, article_number, and official_url
 
 ### 2. Ollama Local LLM
-- Use `langchain_community.llms.Ollama` with model `gemma:2b`
+- Use `langchain_community.llms.Ollama` with model `gemma3:4b`
 - Use `langchain_community.embeddings.OllamaEmbeddings` with model `nomic-embed-text`
 - Base URL: `http://localhost:11434`
 - All inference is 100% local — never call external APIs
