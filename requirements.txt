@@ -1,0 +1,12 @@
+fastapi==0.111.0
+uvicorn[standard]==0.29.0
+neo4j==5.20.0
+langchain==0.2.1
+langchain-community==0.2.1
+langchain-core==0.2.1
+beautifulsoup4==4.12.3
+lxml==5.2.2
+requests==2.32.2
+rdflib==7.0.0
+pydantic==2.7.1
+python-dotenv==1.0.1
