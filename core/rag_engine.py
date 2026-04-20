@@ -212,8 +212,15 @@ class GraphRAGEngine:
         seen: set[tuple[str, str]] = set()
 
         for doc in docs:
-            article_number = doc.metadata.get("article_number")
             celex = doc.metadata.get("celex")
+
+            # article_number is in text_node_properties → lives in page_content,
+            # not in metadata. Parse it out from the structured text block.
+            article_number = doc.metadata.get("article_number")
+            if not article_number:
+                import re as _re
+                m = _re.search(r"^article_number:\s*(.+)$", doc.page_content, _re.MULTILINE)
+                article_number = m.group(1).strip() if m else None
 
             if not article_number or not celex:
                 logger.debug("Skipping doc with incomplete metadata: %s", doc.metadata)

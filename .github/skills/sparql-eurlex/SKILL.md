@@ -46,31 +46,66 @@ FILTER(?date > "2024-01-01"^^xsd:date)
 
 ## Content Negotiation for EUR-Lex
 
-### Base URI pattern
-```
-http://publications.europa.eu/resource/celex/{CELEX}
-```
+### ⚠️ Critical: Consolidated CELEXes Have No English in Cellar
+The consolidated CELEX `02024R1689-20240712` has expressions for many EU languages
+but **NOT English**. The English legal text is only reachable via the base act OJ publication.
+The SPARQL endpoint finds the consolidated CELEX, but its English content is inaccessible via CELEX URI.
 
-### Fetch formats
-| Format | Accept Header |
-|--------|--------------|
-| XML (Formex/AkomaNtoso) | `application/xml;notice=object` |
-| Metadata (JSON-LD) | `application/ld+json` |
-| HTML | `text/html` |
-| RDF/XML | `application/rdf+xml` |
-
-### Example fetch
+### ✅ Correct Approach: OJ ENG Expression URI
 ```python
+# Step 1: Derive the OJ ENG expression URI from a consolidated CELEX
+def _oj_eng_expression_url(consolidated_celex: str) -> str:
+    # e.g. "02024R1689-20240712" → "http://publications.europa.eu/resource/oj/L_202401689.ENG"
+    base = consolidated_celex.lstrip("0").split("-")[0]  # "2024R1689"
+    year = int(base[:4])                                 # 2024
+    number = int(base[5:])                               # 1689
+    oj_id = f"L_{year}{number:05d}"                      # "L_202401689"
+    return f"http://publications.europa.eu/resource/oj/{oj_id}.ENG"
+
+# Step 2: Fetch with Accept: application/xhtml+xml
 import requests
+url = _oj_eng_expression_url("02024R1689-20240712")
+response = requests.get(url, headers={"Accept": "application/xhtml+xml"}, allow_redirects=True)
+# Redirects through Cellar CDN to full XHTML (~1.26MB for EU AI Act)
+# Save as {celex}_raw.xhtml
+```
 
-celex = "02024R1689-20240801"
-base_url = f"http://publications.europa.eu/resource/celex/{celex}"
+### ❌ Wrong Approaches (do NOT use)
+| What you might try | What you actually get | Why it fails |
+|---|---|---|
+| `Accept: application/xml;notice=object` | CDM metadata XML (`<NOTICE type="object">` root) | Returns metadata not legal text |
+| `Accept: application/xhtml+xml` on `resource/celex/{consolidated_celex}` | HTTP 400 | No English expression for consolidated CELEX |
+| EUR-Lex website directly | AWS WAF 202 JavaScript challenge | Bot protection blocks direct fetch |
+| `Accept: application/ld+json` on consolidated CELEX | HTTP 400 | Same — no English expression |
 
-# Fetch XML
-xml_response = requests.get(base_url, headers={"Accept": "application/xml;notice=object"})
+### XHTML Article Structure (EUR-Lex OJ Format)
+After fetching via OJ ENG expression URI, articles are structured as:
+```html
+<div id="art_1">
+  <div class="eli-title">
+    <p class="oj-ti-art">Article 1</p>
+    <p class="oj-sti-art">Subject matter</p>
+  </div>
+  <!-- article body paragraphs -->
+</div>
 
-# Fetch metadata
-meta_response = requests.get(base_url, headers={"Accept": "application/ld+json"})
+<!-- Skip sub-elements: id="art_1.tit_1" — filter with "." in art_id -->
+```
+
+Parse with BeautifulSoup:
+```python
+from bs4 import BeautifulSoup
+
+soup = BeautifulSoup(xhtml_content, "lxml")
+for div in soup.find_all("div", id=True):
+    art_id = div.get("id", "")
+    if not art_id.startswith("art_") or "." in art_id:
+        continue
+    num_tag = div.find("p", class_="oj-ti-art")
+    title_tag = div.find("p", class_="oj-sti-art")
+    article_number = num_tag.get_text(strip=True)  # "Article 1"
+    title = title_tag.get_text(strip=True) if title_tag else ""
+    text = div.get_text(separator=" ", strip=True)
 ```
 
 ### Official EUR-Lex URL (for traceability)
@@ -82,4 +117,6 @@ https://eur-lex.europa.eu/legal-content/EN/TXT/?uri=CELEX:{CELEX}
 - The SPARQL endpoint has rate limits — add 1s delay between requests
 - Consolidated versions have CELEX prefix `0`, original acts have `3`
 - Always filter for English language: `<http://publications.europa.eu/resource/authority/language/ENG>`
-- XML structure varies between Formex and Akoma Ntoso — handle both
+- **`Accept: application/xml;notice=object` fetches metadata XML, NOT legal text** — this is the most common mistake
+- SPARQL correctly finds the consolidated CELEX but that CELEX's English content is only in the base OJ publication
+- The JSON-LD metadata fetch (`Accept: application/ld+json`) always returns 400 for consolidated CELEXes — skip it; parse the version date from the CELEX suffix instead (e.g. `02024R1689-20240712` → `2024-07-12`)

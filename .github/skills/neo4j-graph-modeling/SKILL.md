@@ -106,3 +106,22 @@ def run_query(driver, query: str, params: dict = None) -> list:
 - Every node must have `celex` and `official_url`
 - Close sessions and drivers properly
 - Use `MERGE` instead of `CREATE` to avoid duplicates during re-ingestion
+- **Truncate long text fields** before upsert — nomic-embed-text has an ~8192 token context limit.
+  Neo4j stores full text but the embedding is computed from a truncated version (`MAX_EMBED_TEXT_CHARS = 3000`).
+
+## ⚠️ Neo4j 5.x Config Keys
+Neo4j 5.x removed several legacy configuration keys. Using them causes container crash at startup:
+```
+Unrecognized setting. No declared setting with name: server.memory.pagecache_size.
+```
+**Fix**: Remove deprecated keys from `docker-compose.yml` environment.
+Use the underscore-double-underscore format for Neo4j 5.x:
+```yaml
+# Old (broken in 5.x):
+NEO4J_server_memory_pagecache_size: "512m"
+
+# New (5.x format):
+NEO4J_server_memory_pagecache__size: "512m"
+# Or just omit it and let Neo4j auto-tune
+```
+If unsure, set `NEO4J_server_config_strict__validation_enabled: "false"` to soft-fail on unknown keys.

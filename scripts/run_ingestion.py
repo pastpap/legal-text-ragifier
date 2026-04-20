@@ -43,12 +43,15 @@ def main(force: bool = False) -> None:
     logger.info("Official URL: %s", version.official_url)
 
     # Step 2 — EUR-Lex download
-    logger.info("Step 2/3: Fetching XML and metadata from EUR-Lex…")
+    logger.info("Step 2/3: Fetching legal text and metadata from EUR-Lex…")
     if force:
         # Remove cached files so they are re-downloaded
-        from pathlib import Path
         data_dir = Path(__file__).parent.parent / "data"
-        for pattern in (f"{version.celex}_raw.xml", f"{version.celex}_meta.json"):
+        for pattern in (
+            f"{version.celex}_raw.xhtml",
+            f"{version.celex}_raw.xml",
+            f"{version.celex}_meta.json",
+        ):
             p = data_dir / pattern
             if p.exists():
                 p.unlink()

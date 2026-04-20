@@ -24,14 +24,14 @@ echo "════════════════════════�
 
 # Wait for Ollama API to be ready (health check in Compose should cover this,
 # but an extra check prevents races on slow hosts)
-MAX_WAIT=60
+MAX_WAIT=120
 WAITED=0
-until curl -sf "${OLLAMA_HOST}/api/tags" > /dev/null; do
+until ollama list > /dev/null 2>&1; do
   if [ "$WAITED" -ge "$MAX_WAIT" ]; then
-    echo "ERROR: Ollama API not reachable after ${MAX_WAIT}s. Aborting."
+    echo "ERROR: Ollama not reachable after ${MAX_WAIT}s. Aborting."
     exit 1
   fi
-  echo "Waiting for Ollama API… (${WAITED}s)"
+  echo "Waiting for Ollama… (${WAITED}s)"
   sleep 5
   WAITED=$((WAITED + 5))
 done

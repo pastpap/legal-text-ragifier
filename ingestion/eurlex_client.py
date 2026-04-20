@@ -2,16 +2,24 @@
 ingestion/eurlex_client.py
 
 Fetches EU AI Act content from EUR-Lex using HTTP content negotiation:
-  - XML (Formex/Akoma Ntoso) via Accept: application/xml;notice=object
-  - JSON-LD metadata (title, date, URL)  via Accept: application/ld+json
+  - XHTML legal text via Accept: application/xhtml+xml (OJ ENG expression)
+  - XML metadata notice via Accept: application/xml;notice=object
+  - JSON-LD metadata (title, date, URL) via Accept: application/ld+json
+
+Content-negotiation strategy:
+  1. Try fetching the XHTML legal text of the base OJ publication (CELEX `3XXXXXX`).
+     The consolidated version (`02024R1689-20240712`) often lacks an English expression
+     in Cellar; the base OJ publication always has one.
+  2. Metadata (title, date) is fetched from the object notice of the consolidated CELEX.
 
 All downloaded artifacts are saved to data/ with naming:
-  {celex}_raw.xml   — full legal text
-  {celex}_meta.json — JSON-LD metadata
+  {celex}_raw.xhtml  — full legal text (XHTML from the OJ expression)
+  {celex}_meta.json  — JSON-LD metadata
 """
 
 import json
 import logging
+import re
 import time
 from pathlib import Path
 from typing import Optional
@@ -24,7 +32,11 @@ logger = logging.getLogger(__name__)
 DATA_DIR = Path(__file__).parent.parent / "data"
 CELLAR_BASE_URL = "http://publications.europa.eu/resource/celex"
 
-HEADERS_XML = {
+HEADERS_XHTML = {
+    "Accept": "application/xhtml+xml",
+    "User-Agent": "EthicFlow-LegalRAG/1.0",
+}
+HEADERS_META = {
     "Accept": "application/xml;notice=object",
     "User-Agent": "EthicFlow-LegalRAG/1.0",
 }
@@ -36,6 +48,47 @@ HEADERS_JSONLD = {
 
 def _resource_url(celex: str) -> str:
     return f"{CELLAR_BASE_URL}/{celex}"
+
+
+def _base_act_celex(celex: str) -> str:
+    """
+    Derive the base OJ publication CELEX from a consolidated CELEX.
+
+    Consolidated CELEXs start with '0' and include a date suffix:
+      e.g. '02024R1689-20240712' → '32024R1689'
+
+    The base act CELEX starts with '3' (Regulation in Official Journal).
+    If the CELEX is already a base act (starts with '3'), it is returned as-is.
+    """
+    if celex.startswith("0"):
+        core = celex[1:]  # '2024R1689-20240712'
+        core = re.sub(r"-\d{8}$", "", core)  # '2024R1689'
+        return f"3{core}"  # '32024R1689'
+    return celex
+
+
+def _oj_eng_expression_url(base_celex: str) -> Optional[str]:
+    """
+    Derive the OJ English expression URI for a base act CELEX.
+
+    EUR-Lex serves XHTML legal text via the Official Journal expression URI.
+    For Regulations (type 'R'), the OJ L-series ID is constructed as:
+      L_{YEAR}{NUMBER:05d}   e.g. 32024R1689 → L_202401689
+
+    This endpoint accepts 'Accept: application/xhtml+xml' and serves the full
+    legal text — unlike the CELEX URL which returns 400 for this Accept header.
+    """
+    OJ_BASE = "http://publications.europa.eu/resource/oj"
+    # Match CELEX pattern: 3{YEAR}{TYPE}{NUMBER}  e.g. 32024R1689
+    m = re.match(r"^3(\d{4})([A-Z])(\d+)$", base_celex)
+    if not m:
+        return None
+    year, doc_type, number = m.group(1), m.group(2), m.group(3)
+    series = "L" if doc_type in ("R", "L", "D") else None
+    if not series:
+        return None
+    oj_id = f"{series}_{year}{int(number):05d}"  # L_202401689
+    return f"{OJ_BASE}/{oj_id}.ENG"
 
 
 def _fetch_with_retry(
@@ -60,29 +113,39 @@ def _fetch_with_retry(
 
 def fetch_xml(celex: str) -> Optional[Path]:
     """
-    Fetch the full legal XML text for the given CELEX.
-    Saves to data/{celex}_raw.xml and returns the path, or None on failure.
+    Fetch the full legal XHTML text for the given CELEX.
+
+    Strategy:
+      1. Derive the base OJ act CELEX from a consolidated CELEX.
+      2. Construct the OJ English expression URI (e.g. L_202401689.ENG).
+      3. Fetch via Accept: application/xhtml+xml — EUR-Lex redirects to DOC_1.
+
+    The consolidated CELEX URL returns 400 for XHTML requests; the OJ expression
+    URI is the correct entry point for the English legal text.
+
+    Saves to data/{celex}_raw.xhtml and returns the path, or None on failure.
     """
     DATA_DIR.mkdir(parents=True, exist_ok=True)
-    out_path = DATA_DIR / f"{celex}_raw.xml"
+    out_path = DATA_DIR / f"{celex}_raw.xhtml"
 
     if out_path.exists():
-        logger.info("XML already cached at %s — skipping download.", out_path)
+        logger.info("XHTML already cached at %s — skipping download.", out_path)
         return out_path
 
-    response = _fetch_with_retry(_resource_url(celex), HEADERS_XML)
-    if response is None:
-        logger.error("Failed to fetch XML for CELEX %s.", celex)
+    base = _base_act_celex(celex)
+    oj_url = _oj_eng_expression_url(base)
+    if not oj_url:
+        logger.error("Cannot derive OJ expression URL for CELEX %s.", celex)
         return None
 
-    content_type = response.headers.get("Content-Type", "")
-    if "xml" not in content_type:
-        logger.warning(
-            "Unexpected Content-Type '%s' for XML request. Saving anyway.", content_type
-        )
+    logger.info("Fetching XHTML for CELEX %s via OJ expression %s…", celex, oj_url)
+    response = _fetch_with_retry(oj_url, HEADERS_XHTML)
+    if response is None or "html" not in response.headers.get("Content-Type", ""):
+        logger.error("Failed to fetch legal XHTML for CELEX %s.", celex)
+        return None
 
     out_path.write_bytes(response.content)
-    logger.info("XML saved to %s (%d bytes).", out_path, len(response.content))
+    logger.info("XHTML saved to %s (%d bytes).", out_path, len(response.content))
     return out_path
 
 

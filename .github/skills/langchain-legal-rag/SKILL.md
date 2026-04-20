@@ -87,7 +87,48 @@ RETURN a.text as primary_text,
 """
 ```
 
-## Chain Composition
+## ⚠️ Neo4jVector Metadata Gotcha: `text_node_properties` go to `page_content`, NOT `metadata`
+
+When using `Neo4jVector.from_existing_graph()` with `text_node_properties`, those properties
+are concatenated into `doc.page_content` — they are **not** in `doc.metadata`.
+
+```python
+vs = Neo4jVector.from_existing_graph(
+    embedding=emb,
+    node_label="Article",
+    text_node_properties=["article_number", "title", "text"],  # → page_content only!
+    embedding_node_property="embedding",
+)
+docs = vs.similarity_search("question", k=3)
+
+# doc.page_content format:
+# "article_number: Article 42\ntitle: Presumption of conformity...\ntext: Article 42..."
+
+# doc.metadata contains ONLY properties NOT in text_node_properties:
+# {"celex": "02024R1689-20240712", "official_url": "...", "version_date": "2024-07-12"}
+```
+
+**Always parse `article_number` from `page_content`** using regex:
+```python
+import re
+
+article_number = doc.metadata.get("article_number")  # always None!
+if not article_number:
+    m = re.search(r"^article_number:\s*(.+)$", doc.page_content, re.MULTILINE)
+    article_number = m.group(1).strip() if m else None
+```
+
+## ⚠️ nomic-embed-text Context Limit
+- Max ~8192 tokens (~6000 chars) for nomic-embed-text embeddings
+- `Neo4jVector.from_existing_graph()` concatenates all `text_node_properties` before embedding
+- Long articles (e.g. Article 3 Definitions: 17,101 chars) cause HTTP 500 from Ollama
+- **Fix**: truncate `text` before writing to Neo4j:
+```python
+MAX_EMBED_TEXT_CHARS = 3000
+text = article_text[:MAX_EMBED_TEXT_CHARS]
+```
+
+
 ```python
 from langchain_core.runnables import RunnablePassthrough
 from langchain_core.output_parsers import StrOutputParser

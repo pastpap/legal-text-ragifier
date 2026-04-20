@@ -42,3 +42,14 @@ legal-text-ragifier/
 - Use `logging` module, never `print()` for operational output.
 - Pydantic models for all API request/response schemas.
 - Async FastAPI endpoints where I/O is involved.
+
+## Documentation Check (After Every Change)
+After completing any code change, always ask:
+
+1. **README.md** — Does this change affect how to run, configure, or use the project?
+2. **Skill files** (`.github/skills/*/SKILL.md`) — Was a new pattern, pitfall, or API behaviour discovered?  
+   Update the relevant skill so agents don't repeat the same mistakes.
+3. **Agent files** (`.github/agents/*.agent.md`) — Does the agent's scope, tools, or responsibilities need updating?
+4. **`copilot-instructions.md`** — Does the tech stack, structure, or any hard constraint change?
+
+If the answer is **yes** to any of the above, update the relevant file as part of the same commit.

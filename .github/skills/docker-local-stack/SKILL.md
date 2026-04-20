@@ -127,15 +127,27 @@ docker compose up -d
 # Watch logs
 docker compose logs -f api
 
-# Rebuild after code changes
-docker compose up -d --build api
+# ⚠️ Rebuild AND redeploy after code changes — restart alone is NOT enough
+# docker compose restart api   ← WRONG: runs old image
+docker compose build api && docker compose up -d --force-recreate api  # ← CORRECT
+
+# Run ingestion pipeline (profile-gated)
+docker compose run --rm ingestion
+
+# Force re-fetch and re-ingest (clears cached XHTML + XML)
+docker compose run --rm ingestion --force
 
 # Reset graph database
-docker compose down -v neo4j_data
+docker compose down -v
 ```
+
+## ⚠️ `restart` vs `--force-recreate`
+`docker compose restart api` only restarts the existing container — it does **not** use a newly built image.
+After `docker compose build api`, always use `docker compose up -d --force-recreate api` to run the new image.
 
 ## Rules
 - All inter-service communication uses Docker DNS (service names)
 - Models persist in `ollama_data` volume — only pulled once
 - Neo4j data persists in `neo4j_data` volume
 - Never expose services externally in production without auth
+- Neo4j 5.x rejects unknown config keys — container crashes with `Unrecognized setting` if deprecated keys are present. Remove them or set `NEO4J_server_config_strict__validation_enabled: "false"`

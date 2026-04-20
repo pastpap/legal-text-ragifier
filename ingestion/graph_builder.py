@@ -40,6 +40,11 @@ ARTICLE_REF_PATTERN = re.compile(r"\bArticle[s]?\s+(\d+[a-z]?)", re.IGNORECASE)
 
 OFFICIAL_URL_TEMPLATE = "https://eur-lex.europa.eu/legal-content/EN/TXT/?uri=CELEX:{celex}"
 
+# nomic-embed-text has an 8192-token context window (~6000 chars).
+# We concatenate article_number + title + text for embedding, so cap text at 3000 chars
+# to stay well within the limit for any article.
+MAX_EMBED_TEXT_CHARS = 3000
+
 
 # ── Neo4j helpers ─────────────────────────────────────────────────────────────
 
@@ -139,29 +144,73 @@ def _parse_akoma_ntoso(soup: BeautifulSoup) -> list[dict]:
     return articles
 
 
+def _parse_xhtml(soup: BeautifulSoup) -> list[dict]:
+    """
+    Parse the XHTML format served by the EUR-Lex OJ English expression.
+
+    Articles are in <div id="art_N"> elements:
+      <p class="oj-ti-art">Article 1</p>
+      <div class="eli-title"><p class="oj-sti-art">Subject matter</p></div>
+      <div id="001.001"><p class="oj-normal">...</p></div>
+    """
+    articles = []
+    for art_tag in soup.find_all("div", id=re.compile(r"^art_\d")):
+        # Skip sub-elements like art_1.tit_1
+        art_id = art_tag.get("id", "")
+        if "." in art_id:
+            continue
+
+        num_tag = art_tag.find("p", class_="oj-ti-art")
+        heading_tag = art_tag.find("p", class_="oj-sti-art")
+
+        raw_num = _clean_text(num_tag) if num_tag else None
+        if not raw_num:
+            continue
+
+        if not raw_num.lower().startswith("article"):
+            raw_num = f"Article {raw_num}"
+
+        articles.append({
+            "article_number": raw_num,
+            "title": _clean_text(heading_tag) if heading_tag else None,
+            "text": _clean_text(art_tag),
+        })
+    return articles
+
+
 def parse_xml(xml_path: Path) -> list[dict]:
     """
-    Detect XML dialect (Formex vs Akoma Ntoso) and parse articles.
+    Detect document format and parse articles.
+
+    Supports:
+      - XHTML (EUR-Lex OJ English expression, .xhtml extension or <html> root)
+      - Akoma Ntoso XML (<akomaNtoso> root)
+      - Formex XML (fallback, <article> tags)
+
     Returns a list of dicts with keys: article_number, title, text.
     """
-    logger.info("Parsing XML: %s", xml_path)
+    logger.info("Parsing document: %s", xml_path)
     content = xml_path.read_bytes()
     soup = BeautifulSoup(content, "xml")
 
-    # Akoma Ntoso root is <akomaNtoso>; Formex root is <DIVIDED_INTO> or <DOC>
-    if soup.find("akomaNtoso") or soup.find("act"):
+    # ── XHTML (EUR-Lex OJ English expression) ────────────────────────────────
+    if xml_path.suffix == ".xhtml" or soup.find("html"):
+        logger.info("Detected XHTML format (EUR-Lex OJ expression).")
+        soup_html = BeautifulSoup(content, "lxml")
+        articles = _parse_xhtml(soup_html)
+    elif soup.find("akomaNtoso") or soup.find("act"):
         logger.info("Detected Akoma Ntoso format.")
         articles = _parse_akoma_ntoso(soup)
     else:
         logger.info("Detected Formex format (fallback).")
         articles = _parse_formex(soup)
 
-    # If neither parser found articles, try a generic <article> scan
     if not articles:
-        logger.warning("Structured parse found 0 articles. Trying generic <article> scan.")
-        articles = _parse_akoma_ntoso(soup)
+        logger.warning("Structured parse found 0 articles. Trying XHTML fallback scan.")
+        soup_html = BeautifulSoup(content, "lxml")
+        articles = _parse_xhtml(soup_html)
 
-    logger.info("Parsed %d articles from XML.", len(articles))
+    logger.info("Parsed %d articles from document.", len(articles))
     return articles
 
 
@@ -191,10 +240,10 @@ def build_graph(
     driver: Optional[Driver] = None,
 ) -> None:
     """
-    Full pipeline: parse XML → upsert Article nodes → create REFERENCES edges.
+    Full pipeline: parse document (XHTML/XML) → upsert Article nodes → REFERENCES edges.
 
     Args:
-        xml_path:     Path to the downloaded XML file.
+        xml_path:     Path to the downloaded XHTML or XML file.
         celex:        CELEX identifier for this version.
         version_date: ISO date string (e.g. "2024-08-01").
         driver:       Neo4j driver; if None, one is created and closed here.
@@ -216,11 +265,12 @@ def build_graph(
         # ── Step 1: Upsert Article nodes ──────────────────────────────────────
         logger.info("Upserting %d Article nodes into Neo4j…", len(articles))
         for art in articles:
+            text = art["text"]
             props = {
                 "celex": celex,
                 "article_number": art["article_number"],
                 "title": art.get("title"),
-                "text": art["text"],
+                "text": text[:MAX_EMBED_TEXT_CHARS],
                 "official_url": official_url,
                 "version_date": version_date,
             }
