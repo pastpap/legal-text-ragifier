@@ -97,14 +97,21 @@ class AnalyzeResponse(BaseModel):
         ),
     )
     model: str = Field(
-        default="gemma:2b",
-        description="Local Ollama model used for analysis.",
+        default="gemma3:4b",
+        description="Model used for synthesis (e.g. 'gemma3:4b' or 'openai/gpt-4o-mini').",
     )
     version_date: str = Field(
         ...,
         description=(
             "Date of the consolidated EU AI Act version that was analysed "
             "(ISO 8601 format, e.g. 2024-08-01)."
+        ),
+    )
+    strategy: str = Field(
+        default="local_llm",
+        description=(
+            "Retrieval strategy used: 'local_llm' | 'keyword' | 'external_api'. "
+            "Set via RETRIEVAL_STRATEGY environment variable."
         ),
     )
 

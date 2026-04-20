@@ -20,7 +20,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from api.dependencies import RAGEngineDep
 from api.schemas import AnalyzeRequest, AnalyzeResponse, HealthResponse, Source
-from core.rag_engine import get_engine
+from core.engine_factory import get_engine
 
 logger = logging.getLogger(__name__)
 
@@ -159,6 +159,7 @@ async def analyze(
     return AnalyzeResponse(
         answer=result["answer"],
         sources=sources,
-        model=result.get("model", "gemma:2b"),
+        model=result.get("model", "gemma3:4b"),
         version_date=result.get("version_date", "unknown"),
+        strategy=result.get("strategy", "local_llm"),
     )

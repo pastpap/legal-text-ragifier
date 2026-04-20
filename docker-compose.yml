@@ -72,6 +72,13 @@ services:
       OLLAMA_BASE_URL: http://ollama:11434
       OLLAMA_LLM_MODEL: ${OLLAMA_LLM_MODEL:-gemma3:4b}
       OLLAMA_EMBED_MODEL: ${OLLAMA_EMBED_MODEL:-nomic-embed-text}
+      # Retrieval strategy: local_llm | keyword | external_api
+      RETRIEVAL_STRATEGY: ${RETRIEVAL_STRATEGY:-local_llm}
+      # External LLM (only used when RETRIEVAL_STRATEGY=external_api)
+      LLM_PROVIDER: ${LLM_PROVIDER:-openai}
+      LLM_API_KEY: ${LLM_API_KEY:-}
+      LLM_MODEL: ${LLM_MODEL:-gpt-4o-mini}
+      LLM_API_BASE: ${LLM_API_BASE:-}
     depends_on:
       neo4j:
         condition: service_healthy

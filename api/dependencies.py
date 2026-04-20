@@ -13,14 +13,14 @@ from typing import Annotated
 
 from fastapi import Depends, HTTPException, status
 
-from core.rag_engine import GraphRAGEngine, get_engine
+from core.engine_factory import get_engine
 
 logger = logging.getLogger(__name__)
 
 
-def get_rag_engine() -> GraphRAGEngine:
+def get_rag_engine():
     """
-    Return the initialised GraphRAG engine singleton.
+    Return the initialised analysis engine singleton.
     Raises HTTP 503 if the engine has not been initialised yet
     (e.g. startup failed).
     """
@@ -35,4 +35,4 @@ def get_rag_engine() -> GraphRAGEngine:
 
 
 # Convenience type alias for endpoint signatures
-RAGEngineDep = Annotated[GraphRAGEngine, Depends(get_rag_engine)]
+RAGEngineDep = Annotated[object, Depends(get_rag_engine)]

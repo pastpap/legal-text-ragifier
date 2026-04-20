@@ -389,15 +389,6 @@ class GraphRAGEngine:
             logger.info("Neo4j driver closed.")
 
 
-# ── Module-level singleton (used by FastAPI dependency injection) ──────────────
-
-_engine: Optional[GraphRAGEngine] = None
-
-
-def get_engine() -> GraphRAGEngine:
-    """Return the module-level engine singleton, initialising it if needed."""
-    global _engine
-    if _engine is None:
-        _engine = GraphRAGEngine()
-        _engine.initialize()
-    return _engine
+# ── Strategy field ─────────────────────────────────────────────────────────────
+# Injected into the analyze() return dict so callers know which strategy ran.
+_STRATEGY_NAME = "local_llm"

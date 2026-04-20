@@ -57,7 +57,7 @@ Unlike a flat vector database, the knowledge graph captures **cross-references b
 
 | Layer | Technology | Purpose |
 |---|---|---|
-| **LLM** | [Ollama](https://ollama.ai) + `gemma:2b` | 100% local text generation |
+| **LLM** | [Ollama](https://ollama.ai) + `gemma3:4b` | 100% local text generation |
 | **Embeddings** | Ollama + `nomic-embed-text` | Semantic article search |
 | **Graph DB** | [Neo4j](https://neo4j.com) 5 Community | Knowledge graph storage |
 | **RAG Framework** | [LangChain](https://langchain.com) | Retrieval chain orchestration |
@@ -74,7 +74,7 @@ Unlike a flat vector database, the knowledge graph captures **cross-references b
 - ~8 GB free disk space (Neo4j data + Ollama models)
 - ~4 GB RAM available for containers
 
-> **No GPU required.** `gemma:2b` runs on CPU. Inference is slower but fully functional.
+> **No GPU required.** `gemma3:4b` runs on CPU. Inference is slower (~30–90s) but fully functional. Switch to `keyword` strategy for instant responses.
 
 ---
 
@@ -98,7 +98,7 @@ docker compose up -d
 
 Docker Compose will:
 1. Start **Neo4j** and wait until it's healthy
-2. Start **Ollama** and pull `gemma:2b` + `nomic-embed-text` *(first run: ~3 GB download)*
+2. Start **Ollama** and pull `gemma3:4b` + `nomic-embed-text` *(first run: ~5 GB download)*
 3. Start the **FastAPI app** once both services are ready
 
 ### 3. Ingest the EU AI Act
@@ -179,6 +179,51 @@ Every article in `sources` is a **live, clickable link** to the official EU legi
 
 Returns service status for Neo4j and Ollama.
 
+---
+
+## ⚡ Retrieval Strategies
+
+Three interchangeable strategies are available via the `RETRIEVAL_STRATEGY` environment variable:
+
+| Strategy | Speed | Quality | How |
+|---|---|---|---|
+| `local_llm` *(default)* | ~30–90s | ★★★★☆ | Ollama LLM synthesis over vector + graph retrieval |
+| `keyword` | **<100ms** | ★★★☆☆ | BM25 full-text + legal term map, no LLM |
+| `external_api` | ~1–4s | ★★★★★ | Same retrieval + OpenAI / Anthropic / compatible API |
+
+**Switch strategies without rebuilding:**
+
+```bash
+# Instant keyword responses — great for prototyping
+RETRIEVAL_STRATEGY=keyword docker compose up -d --force-recreate api
+
+# External LLM (requires API key)
+RETRIEVAL_STRATEGY=external_api \
+LLM_PROVIDER=openai \
+LLM_API_KEY=sk-... \
+LLM_MODEL=gpt-4o-mini \
+docker compose up -d --force-recreate api
+```
+
+Or set them permanently in `.env`:
+
+```env
+RETRIEVAL_STRATEGY=keyword          # local_llm | keyword | external_api
+LLM_PROVIDER=openai                 # openai | openai_compatible | anthropic
+LLM_API_KEY=sk-...
+LLM_MODEL=gpt-4o-mini
+LLM_API_BASE=                       # custom base URL (openai_compatible only)
+```
+
+> **Note:** `keyword` mode does not require Ollama for inference — only for embeddings (used during ingestion).  
+> `external_api` mode uses local Ollama embeddings for retrieval but an external API for answer synthesis.
+
+The `strategy` field in every response tells you which engine generated the answer:
+
+```json
+{ "strategy": "keyword", "model": "bm25+keyword", ... }
+```
+
 ### Interactive API docs
 
 ```
@@ -196,8 +241,11 @@ legal-text-ragifier/
 │   ├── schemas.py        # Pydantic request/response models
 │   └── dependencies.py   # Dependency injection (Neo4j, RAG engine)
 ├── core/
-│   ├── rag_engine.py     # GraphRAG retrieval chain (LangChain + Neo4j + Ollama)
-│   └── prompts.py        # Legal analysis prompt templates
+│   ├── engine_factory.py  # Strategy factory (local_llm / keyword / external_api)
+│   ├── rag_engine.py      # GraphRAG retrieval chain (LangChain + Neo4j + Ollama)
+│   ├── keyword_engine.py  # BM25 + legal-term keyword engine (no LLM)
+│   ├── external_engine.py # External API engine (OpenAI / Anthropic / compatible)
+│   └── prompts.py         # Legal analysis prompt templates
 ├── ingestion/
 │   ├── update_checker.py # SPARQL client — detects latest CELEX version
 │   ├── eurlex_client.py  # EUR-Lex HTTP client with content negotiation
@@ -221,10 +269,11 @@ Every API response guarantees:
 
 | Field | What it is |
 |---|---|
-| `sources[].celex` | The exact consolidated version of the EU AI Act used (e.g. `02024R1689-20240801`) |
+| `sources[].celex` | The exact consolidated version of the EU AI Act used (e.g. `02024R1689-20240712`) |
 | `sources[].official_url` | Direct link to the article on EUR-Lex |
 | `sources[].article_number` | The specific article cited in the answer |
 | `version_date` | The date of the consolidated version analyzed |
+| `strategy` | Retrieval strategy used: `local_llm`, `keyword`, or `external_api` |
 
 The ingestion pipeline polls the EU Cellar SPARQL endpoint for new consolidated versions. When a new version is detected, re-running the ingestion pipeline updates the graph — hence *"self-healing"*.
 
@@ -248,18 +297,20 @@ export NEO4J_URI=bolt://localhost:7687
 export NEO4J_USERNAME=neo4j
 export NEO4J_PASSWORD=ethicflow2024
 export OLLAMA_BASE_URL=http://localhost:11434
+export RETRIEVAL_STRATEGY=local_llm   # or: keyword, external_api
 ```
 
 ---
 
 ## 🤖 Copilot Agents
 
-This repository ships with four specialized Copilot CLI agents under `.github/agents/`:
+This repository ships with five specialized Copilot CLI agents under `.github/agents/`:
 
 | Agent | Invoke with | Owns |
 |---|---|---|
+| `orchestrator` | `/agent` → orchestrator | Coordinates all agents, delegates tasks |
 | `data-engineer` | `/agent` → data-engineer | `ingestion/` pipeline |
-| `rag-engineer` | `/agent` → rag-engineer | `core/` RAG engine |
+| `rag-engineer` | `/agent` → rag-engineer | `core/` RAG + strategy engines |
 | `backend-engineer` | `/agent` → backend-engineer | `api/` layer |
 | `devops-engineer` | `/agent` → devops-engineer | `Dockerfile`, `docker-compose.yml` |
 
